@@ -164,4 +164,75 @@ For detailed research papers, visual architecture diagrams, evaluation metrics, 
 - 📊 [Evaluation Report](file:///home/saru/Documents/govt%20scheme%20rec/docs/EVALUATION.md)
 - 🎓 [Viva Voce Q&A Notes](file:///home/saru/Documents/govt%20scheme%20rec/docs/VIVA_NOTES.md)
 - 📋 [Final Project Status Report](file:///home/saru/Documents/govt%20scheme%20rec/docs/FINAL_PROJECT_STATUS.md)
-# YojnaSetu
+
+---
+
+## ☁️ DevOps & Cloud Architecture
+
+YojnaSetu includes a modular, AWS-ready Infrastructure-as-Code, Configuration Management, Compliance, and Monitoring pipeline under [`devops/`](devops/README.md).
+
+### Dual-Node Architecture (`ap-south-1`, Ubuntu 24.04 LTS, `t3.micro`)
+
+1. **Application Server (`YojnaSetu-App-Server`)**
+   - **Database**: MongoDB 7.0 / MongoDB Atlas cluster (`government_scheme_db`)
+   - **Backend Runtime**: Python FastAPI + Uvicorn managed by **PM2** (`yojnasetu-backend` on port `8000`) exposing `GET /health`
+   - **Web / Reverse Proxy**: **Nginx** on port `80` serving the built React/Vite SPA (`frontend/dist`) and proxying `/api/` and `/health` to FastAPI
+   - **Memory Guard & Compliance**: 1 GB swapfile (`/swapfile`) for reliable `t3.micro` builds and declarative node hardening via **Puppet**
+
+2. **Operations & Monitoring Server (`YojnaSetu-Ops-Server`)**
+   - **Monitoring Engine**: **Nagios Core (`nagios4`)** served via **Apache2** (`/nagios4`)
+   - **Service Probes**: Continuously monitors `YojnaSetu-App-Server` across ICMP `PING`, `HTTP Port 80`, and `GET /health` API uptime checks
+
+### Tooling Breakdown
+
+| Tool | Directory / File | Responsibility |
+| :--- | :--- | :--- |
+| **Terraform** | `devops/terraform/` (`main.tf`, `variables.tf`, `outputs.tf`) | Provisions the AWS Security Group (`22`, `80`, `443`, `5666`) and both `t3.micro` EC2 instances |
+| **Ansible** | `devops/ansible/` (`playbook.yml`, `inventory.example.ini`) | Automates swap setup, dependency installation, PM2 backend startup, React build, Nginx proxy config, and Nagios deployment |
+| **Puppet** | `devops/puppet/site.pp` | Enforces declarative node compliance: `nginx` installed & running, `ufw` installed, and `/etc/motd` security banner |
+| **Nagios Core** | `devops/nagios/yojnasetu.cfg` | Defines `YojnaSetu-App-Server` host and `PING`, `HTTP Port 80`, and `Health API Check (/health)` services |
+
+### Pipeline Reproduction Guide
+
+1. **Provision EC2 Infrastructure (Terraform)**
+
+```bash
+cd devops/terraform
+terraform init
+terraform apply -var="key_name=YOUR_AWS_KEYPAIR_NAME"
+terraform output
+```
+
+2. **Prepare Sanitized Inventory & Nagios Target IP**
+
+```bash
+cd ../ansible
+cp inventory.example.ini inventory.ini
+# Replace <APP_SERVER_IP>, <OPS_SERVER_IP>, and SSH key path in inventory.ini
+# Replace <APP_SERVER_PUBLIC_IP> in ../nagios/yojnasetu.cfg
+chmod 400 ~/.ssh/your-key.pem
+```
+
+3. **Provision Nodes & Deploy Application (Ansible)**
+
+```bash
+ansible-playbook -i inventory.ini playbook.yml
+```
+
+4. **Run / Verify Puppet Compliance Standalone (on App Server)**
+
+```bash
+sudo puppet apply /home/ubuntu/site.pp
+```
+
+5. **Configure Nagios Web UI & Tear Down When Finished**
+
+```bash
+# On Ops Server (YojnaSetu-Ops-Server):
+sudo htdigest -c /etc/nagios4/htdigest.users Nagios4 nagiosadmin
+sudo systemctl restart nagios4 apache2
+
+# From local machine once demo/testing is complete:
+cd devops/terraform
+terraform destroy -var="key_name=YOUR_AWS_KEYPAIR_NAME"
+```
