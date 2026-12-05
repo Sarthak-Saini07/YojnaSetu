@@ -30,3 +30,21 @@ yarn-error.log*
 .directory
 .vscode/
 .idea/
+
+# SSH Keys & Auth Secrets
+*.pem
+*.key
+id_rsa
+htdigest.users
+
+# Terraform State, Cache & Variable Files
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+terraform.tfvars
+
+# Ansible Runtime & Local Dynamic Inventory
+*.retry
+vault-pass.txt
+devops/ansible/inventory.ini
