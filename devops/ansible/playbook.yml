@@ -65,6 +65,7 @@
         dest: "{{ app_dir }}"
         version: main
         force: true
+      become: true
       become_user: ubuntu
 
     - name: Install frontend npm dependencies and build static bundle
@@ -72,6 +73,7 @@
       args:
         chdir: "{{ app_dir }}/frontend"
       changed_when: true
+      become: true
       become_user: ubuntu
 
     - name: Install Python backend dependencies in virtual environment
@@ -84,6 +86,7 @@
         chdir: "{{ app_dir }}/backend"
         executable: /bin/bash
       changed_when: true
+      become: true
       become_user: ubuntu
 
     - name: Start or restart YojnaSetu backend process with PM2
@@ -102,6 +105,7 @@
       args:
         executable: /bin/bash
       changed_when: true
+      become: true
       become_user: ubuntu
 
     - name: Configure Nginx on port 80 to serve frontend and proxy /health and /api
