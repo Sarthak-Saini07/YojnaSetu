@@ -97,7 +97,7 @@ jobs:
       - name: Run Ansible Deployment Playbook
         env:
           ANSIBLE_HOST_KEY_CHECKING: "False"
-          DEPLOY_MONGODB_URI: ${{ secrets.MONGODB_URI || secrets.MONGO_URI }}
+          DEPLOY_MONGODB_URI: ${{ secrets.MONGO_URI || secrets.MONGODB_URI }}
           DEPLOY_DATABASE_NAME: ${{ secrets.DATABASE_NAME || 'government_scheme_db' }}
           DEPLOY_JWT_SECRET: ${{ secrets.JWT_SECRET }}
           DEPLOY_ENVIRONMENT: ${{ secrets.ENVIRONMENT || 'production' }}

@@ -114,6 +114,7 @@
       become_user: ubuntu
 
     - name: Render backend .env configuration with runtime secrets
+      become: true
       vars:
         env_mongo_uri: "{{ lookup('env', 'DEPLOY_MONGODB_URI') }}"
         env_db_name: "{{ lookup('env', 'DEPLOY_DATABASE_NAME') }}"
@@ -153,7 +154,7 @@
       ansible.builtin.shell: |
         set -e
         if pm2 describe yojnasetu-backend >/dev/null 2>&1; then
-          pm2 restart yojnasetu-backend --update-env
+          pm2 restart all --update-env
         else
           pm2 start "{{ app_dir }}/backend/.venv/bin/uvicorn" \
             --name yojnasetu-backend \
