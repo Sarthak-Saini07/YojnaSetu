@@ -1,0 +1,120 @@
+name: Deploy to AWS EC2
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: production-ec2-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Dynamic EC2 Discovery & Ansible Deployment
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Resolve running EC2 Public IPs by tags & write ephemeral inventory
+        id: resolve_ips
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP_IP=$(aws ec2 describe-instances \
+            --filters "Name=tag:Project,Values=YojnaSetu" "Name=tag:Role,Values=app" "Name=instance-state-name,Values=running" \
+            --query "Reservations[*].Instances[*].PublicIpAddress" \
+            --output text | awk 'NF{print $1; exit}')
+
+          OPS_IP=$(aws ec2 describe-instances \
+            --filters "Name=tag:Project,Values=YojnaSetu" "Name=tag:Role,Values=ops" "Name=instance-state-name,Values=running" \
+            --query "Reservations[*].Instances[*].PublicIpAddress" \
+            --output text | awk 'NF{print $1; exit}')
+
+          if [ -z "${APP_IP:-}" ] || [ "$APP_IP" = "None" ]; then
+            echo "::error::No running EC2 instance found with tags Project=YojnaSetu and Role=app"
+            exit 1
+          fi
+
+          echo "app_ip=${APP_IP}" >> "$GITHUB_OUTPUT"
+          echo "ops_ip=${OPS_IP:-}" >> "$GITHUB_OUTPUT"
+          echo "Resolved App Server IP: ${APP_IP}"
+          echo "Resolved Ops Server IP: ${OPS_IP:-none (Ops play will be skipped)}"
+
+          mkdir -p ~/.ssh
+          printf "%s\n" "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/deploy_key.pem
+          chmod 600 ~/.ssh/deploy_key.pem
+
+          EC2_SSH_USER="${{ secrets.EC2_USER }}"
+          EC2_SSH_USER="${EC2_SSH_USER:-ubuntu}"
+
+          {
+            echo "[app]"
+            echo "${APP_IP}"
+            echo ""
+            echo "[ops]"
+            if [ -n "${OPS_IP:-}" ] && [ "$OPS_IP" != "None" ]; then
+              echo "${OPS_IP}"
+            fi
+            echo ""
+            echo "[all:vars]"
+            echo "ansible_user=${EC2_SSH_USER}"
+            echo "ansible_ssh_private_key_file=~/.ssh/deploy_key.pem"
+            echo "ansible_python_interpreter=/usr/bin/python3"
+            echo "ansible_ssh_common_args=-o StrictHostKeyChecking=no"
+          } > devops/ansible/inventory.ini
+
+      - name: Set up Python & install Ansible
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Install ansible-core
+        run: |
+          python -m pip install --upgrade pip
+          pip install ansible-core
+
+      - name: Run Ansible Deployment Playbook
+        env:
+          ANSIBLE_HOST_KEY_CHECKING: "False"
+        run: ansible-playbook -i devops/ansible/inventory.ini devops/ansible/playbook.yml
+
+      - name: Post-Deployment HTTP Health Check (/health)
+        shell: bash
+        run: |
+          APP_HOST="${{ steps.resolve_ips.outputs.app_ip }}"
+          for attempt in 1 2 3 4 5; do
+            HTTP_STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" --max-time 10 "http://${APP_HOST}/health" || echo "000")
+            echo "Health check attempt ${attempt}: GET http://${APP_HOST}/health -> HTTP ${HTTP_STATUS}"
+            if [ "$HTTP_STATUS" = "200" ]; then
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Post-deployment health check failed on http://${APP_HOST}/health (last status: ${HTTP_STATUS})"
+          exit 1
+
+      - name: Cleanup ephemeral SSH key and inventory
+        if: always()
+        run: rm -f ~/.ssh/deploy_key.pem devops/ansible/inventory.ini
