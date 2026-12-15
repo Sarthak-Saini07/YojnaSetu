@@ -185,10 +185,33 @@
   become: true
 
   tasks:
-    - name: Update apt package cache
+    - name: Update apt package cache on Ops server
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
+
+    - name: Check if 1GB swapfile already exists on Ops server
+      ansible.builtin.stat:
+        path: /swapfile
+      register: ops_swapfile_stat
+
+    - name: Create and enable 1GB swapfile on Ops server
+      ansible.builtin.shell: |
+        set -e
+        fallocate -l 1G /swapfile
+        chmod 600 /swapfile
+        mkswap /swapfile
+        swapon /swapfile
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not ops_swapfile_stat.stat.exists
+
+    - name: Persist swapfile across reboots in /etc/fstab on Ops server
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: '/swapfile none swap sw 0 0'
+        state: present
 
     - name: Install Nagios 4, monitoring plugins, and Apache2
       ansible.builtin.apt:
