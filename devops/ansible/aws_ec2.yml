@@ -1,0 +1,32 @@
+---
+# ==============================================================================
+# Ansible Dynamic Inventory for AWS EC2 (amazon.aws.aws_ec2)
+# ==============================================================================
+# Automatically resolves running EC2 public IPs by tags so stopped/restarted
+# instances do not require manual IP edits in inventory.ini.
+#
+# Local usage:
+#   ansible-galaxy collection install amazon.aws
+#   pip install boto3 botocore
+#   ansible-playbook -i devops/ansible/aws_ec2.yml devops/ansible/playbook.yml
+
+plugin: amazon.aws.aws_ec2
+
+regions:
+  - ap-south-1
+
+filters:
+  tag:Project: YojnaSetu
+  instance-state-name: running
+
+hostnames:
+  - ip-address
+
+groups:
+  app: "tags.Role == 'app'"
+  ops: "tags.Role == 'ops'"
+
+compose:
+  ansible_host: public_ip_address
+  ansible_user: "'ubuntu'"
+  ansible_python_interpreter: "'/usr/bin/python3'"

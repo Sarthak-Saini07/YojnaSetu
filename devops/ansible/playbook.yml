@@ -1,6 +1,6 @@
 ---
 # ==============================================================================
-# YojnaSetu DevOps Provisioning Playbook
+# YojnaSetu DevOps Provisioning & Deployment Playbook
 # ==============================================================================
 # Play 1 ([app]): Configures Application Server (Swap, Node/PM2, Python/FastAPI,
 #                 React frontend, Nginx reverse proxy, and Puppet compliance)
@@ -8,87 +8,103 @@
 
 - name: Configure YojnaSetu Application Server
   hosts: app
-  become: yes
+  become: true
   vars:
     app_dir: /home/ubuntu/YojnaSetu
     repo_url: https://github.com/Sarthak-Saini07/YojnaSetu.git
 
   tasks:
-    - name: 1. Update apt package cache
+    - name: Update apt package cache
       ansible.builtin.apt:
-        update_cache: yes
+        update_cache: true
         cache_valid_time: 3600
 
-    - name: 2a. Check if 1GB swapfile already exists
+    - name: Check if 1GB swapfile already exists
       ansible.builtin.stat:
         path: /swapfile
       register: swapfile_stat
 
-    - name: 2b. Create and enable 1GB swapfile to prevent OOM on t2.micro
+    - name: Create and enable 1GB swapfile to prevent OOM on t3.micro
       ansible.builtin.shell: |
+        set -e
         fallocate -l 1G /swapfile
         chmod 600 /swapfile
         mkswap /swapfile
         swapon /swapfile
+      args:
+        executable: /bin/bash
+      changed_when: true
       when: not swapfile_stat.stat.exists
 
-    - name: 2c. Persist swapfile across reboots in /etc/fstab
+    - name: Persist swapfile across reboots in /etc/fstab
       ansible.builtin.lineinfile:
         path: /etc/fstab
         line: '/swapfile none swap sw 0 0'
         state: present
 
-    - name: 3. Install base packages (git, nodejs, npm, nginx, puppet, python3)
+    - name: Install base packages (git, nodejs, npm, nginx, puppet, python3)
       ansible.builtin.apt:
         name:
           - git
+          - nodejs
+          - npm
           - nginx
           - puppet
           - python3-pip
           - python3-venv
         state: present
 
-    - name: 4. Install PM2 process manager globally via npm
+    - name: Install PM2 process manager globally via npm
       ansible.builtin.command: npm install -g pm2
       args:
         creates: /usr/local/bin/pm2
 
-    - name: 5. Clone YojnaSetu repository to /home/ubuntu/YojnaSetu
+    - name: Clone or update YojnaSetu repository at /home/ubuntu/YojnaSetu
       ansible.builtin.git:
         repo: "{{ repo_url }}"
         dest: "{{ app_dir }}"
         version: main
-        force: yes
+        force: true
       become_user: ubuntu
 
-    - name: 6a. Install frontend npm dependencies and build static bundle
+    - name: Install frontend npm dependencies and build static bundle
       ansible.builtin.shell: npm install && npm run build
       args:
         chdir: "{{ app_dir }}/frontend"
+      changed_when: true
       become_user: ubuntu
 
-    - name: 6b. Install Python backend dependencies in virtual environment
+    - name: Install Python backend dependencies in virtual environment
       ansible.builtin.shell: |
+        set -e
         python3 -m venv .venv
         .venv/bin/pip install --upgrade pip
         .venv/bin/pip install -r requirements.txt
       args:
         chdir: "{{ app_dir }}/backend"
+        executable: /bin/bash
+      changed_when: true
       become_user: ubuntu
 
-    - name: 6c. Start or restart YojnaSetu backend process with PM2
+    - name: Start or restart YojnaSetu backend process with PM2
       ansible.builtin.shell: |
-        pm2 describe yojnasetu-backend >/dev/null 2>&1 \
-          && pm2 restart yojnasetu-backend \
-          || pm2 start "{{ app_dir }}/backend/.venv/bin/uvicorn" \
-               --name yojnasetu-backend \
-               --interpreter none \
-               --cwd "{{ app_dir }}/backend" \
-               -- app.main:app --host 0.0.0.0 --port 8000
+        set -e
+        if pm2 describe yojnasetu-backend >/dev/null 2>&1; then
+          pm2 restart yojnasetu-backend --update-env
+        else
+          pm2 start "{{ app_dir }}/backend/.venv/bin/uvicorn" \
+            --name yojnasetu-backend \
+            --interpreter none \
+            --cwd "{{ app_dir }}/backend" \
+            -- app.main:app --host 0.0.0.0 --port 8000
+        fi
         pm2 save
+      args:
+        executable: /bin/bash
+      changed_when: true
       become_user: ubuntu
 
-    - name: 6d. Configure Nginx on port 80 to serve frontend and proxy /health and /api
+    - name: Configure Nginx on port 80 to serve frontend and proxy /health and /api
       ansible.builtin.copy:
         dest: /etc/nginx/sites-available/default
         mode: '0644'
@@ -119,7 +135,7 @@
               }
           }
 
-    - name: 7a. Copy Puppet manifest to /home/ubuntu/site.pp
+    - name: Copy Puppet manifest to /home/ubuntu/site.pp
       ansible.builtin.copy:
         src: ../puppet/site.pp
         dest: /home/ubuntu/site.pp
@@ -127,25 +143,26 @@
         group: ubuntu
         mode: '0644'
 
-    - name: 7b. Apply Puppet manifest for baseline system compliance
+    - name: Apply Puppet manifest for baseline system compliance
       ansible.builtin.command: puppet apply /home/ubuntu/site.pp
+      changed_when: true
 
-    - name: 7c. Reload Nginx to apply reverse proxy configuration
+    - name: Reload Nginx to apply reverse proxy configuration
       ansible.builtin.service:
         name: nginx
         state: reloaded
 
 - name: Configure YojnaSetu Operations & Monitoring Server (Nagios)
   hosts: ops
-  become: yes
+  become: true
 
   tasks:
-    - name: 1. Update apt package cache
+    - name: Update apt package cache
       ansible.builtin.apt:
-        update_cache: yes
+        update_cache: true
         cache_valid_time: 3600
 
-    - name: 2. Install Nagios 4, monitoring plugins, and Apache2
+    - name: Install Nagios 4, monitoring plugins, and Apache2
       ansible.builtin.apt:
         name:
           - nagios4
@@ -153,11 +170,11 @@
           - apache2
         state: present
 
-    - name: 2b. Enable required Apache2 modules for Nagios web interface
+    - name: Enable required Apache2 modules for Nagios web interface
       ansible.builtin.command: a2enmod cgi auth_digest authz_groupfile
       changed_when: false
 
-    - name: 3. Copy Nagios YojnaSetu host and service config
+    - name: Copy Nagios YojnaSetu host and service config
       ansible.builtin.copy:
         src: ../nagios/yojnasetu.cfg
         dest: /etc/nagios4/conf.d/yojnasetu.cfg
@@ -165,12 +182,18 @@
         group: root
         mode: '0644'
 
-    - name: 4. Restart and enable Nagios 4 and Apache2 services
+    - name: Inject resolved App Server IP into Nagios config
+      ansible.builtin.replace:
+        path: /etc/nagios4/conf.d/yojnasetu.cfg
+        regexp: '<APP_SERVER_PUBLIC_IP>'
+        replace: "{{ hostvars[groups['app'][0]]['ansible_host'] | default(groups['app'][0]) }}"
+      when: groups['app'] is defined and (groups['app'] | length > 0)
+
+    - name: Restart and enable Nagios 4 and Apache2 services
       ansible.builtin.service:
         name: "{{ item }}"
         state: restarted
-        enabled: yes
+        enabled: true
       loop:
         - nagios4
         - apache2
-
