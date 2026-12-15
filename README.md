@@ -249,4 +249,6 @@ Automated testing, IaC validation, and zero-edit AWS EC2 deployment run via `.gi
    - Authenticates with AWS using GitHub Secrets and dynamically queries running EC2 public IPs via tags (`Project=YojnaSetu`, `Role=app` / `Role=ops`) so EC2 stop/start IP changes require zero manual edits.
    - Generates an ephemeral Ansible inventory, runs `devops/ansible/playbook.yml` (code pull, frontend build, PM2 backend restart, Nginx proxy, Puppet manifest, and Nagios target IP injection), and verifies `GET http://<APP_IP>/health` returns HTTP `200`.
 
-**Required GitHub Repository Secrets:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `EC2_USER`, `EC2_SSH_KEY`.
+**Required GitHub Repository Secrets:**
+- **AWS & SSH**: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `EC2_USER`, `EC2_SSH_KEY`
+- **Backend Runtime (`backend/.env`)**: `MONGODB_URI` (or `MONGO_URI`), `JWT_SECRET`, `GEMINI_API_KEY` *(optional overrides: `DATABASE_NAME`, `ENVIRONMENT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `LLM_PROVIDER`)*

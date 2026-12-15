@@ -97,6 +97,14 @@ jobs:
       - name: Run Ansible Deployment Playbook
         env:
           ANSIBLE_HOST_KEY_CHECKING: "False"
+          DEPLOY_MONGODB_URI: ${{ secrets.MONGODB_URI || secrets.MONGO_URI }}
+          DEPLOY_DATABASE_NAME: ${{ secrets.DATABASE_NAME || 'government_scheme_db' }}
+          DEPLOY_JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          DEPLOY_ENVIRONMENT: ${{ secrets.ENVIRONMENT || 'production' }}
+          DEPLOY_ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL || 'admin@gov.in' }}
+          DEPLOY_ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          DEPLOY_LLM_PROVIDER: ${{ secrets.LLM_PROVIDER }}
+          DEPLOY_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: ansible-playbook -i devops/ansible/inventory.ini devops/ansible/playbook.yml
 
       - name: Post-Deployment HTTP Health Check (/health)

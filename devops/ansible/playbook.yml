@@ -113,6 +113,42 @@
       become: true
       become_user: ubuntu
 
+    - name: Render backend .env configuration with runtime secrets
+      vars:
+        env_mongo_uri: "{{ lookup('env', 'DEPLOY_MONGODB_URI') }}"
+        env_db_name: "{{ lookup('env', 'DEPLOY_DATABASE_NAME') }}"
+        env_jwt_secret: "{{ lookup('env', 'DEPLOY_JWT_SECRET') }}"
+        env_mode: "{{ lookup('env', 'DEPLOY_ENVIRONMENT') }}"
+        env_admin_email: "{{ lookup('env', 'DEPLOY_ADMIN_EMAIL') }}"
+        env_admin_pass: "{{ lookup('env', 'DEPLOY_ADMIN_PASSWORD') }}"
+        env_llm_provider: "{{ lookup('env', 'DEPLOY_LLM_PROVIDER') }}"
+        env_gemini_key: "{{ lookup('env', 'DEPLOY_GEMINI_API_KEY') }}"
+        default_llm: "{{ 'gemini' if (env_gemini_key | length > 0) else 'mock' }}"
+      ansible.builtin.copy:
+        dest: "{{ app_dir }}/backend/.env"
+        owner: ubuntu
+        group: ubuntu
+        mode: '0600'
+        content: |
+          MONGODB_URI={{ env_mongo_uri | default('mongodb://localhost:27017', true) }}
+          DATABASE_NAME={{ env_db_name | default('government_scheme_db', true) }}
+          JWT_SECRET={{ env_jwt_secret | default('dev_jwt_secret_key_change_in_production', true) }}
+          ENVIRONMENT={{ env_mode | default('production', true) }}
+          BACKEND_HOST=0.0.0.0
+          BACKEND_PORT=8000
+          PORT=8000
+          ADMIN_EMAIL={{ env_admin_email | default('admin@gov.in', true) }}
+          ADMIN_PASSWORD={{ env_admin_pass | default('Admin@123456', true) }}
+          LLM_PROVIDER={{ env_llm_provider | default(default_llm, true) }}
+          GEMINI_API_KEY={{ env_gemini_key }}
+          LLM_MODEL=gemini-1.5-flash
+          LLM_TIMEOUT=10
+      no_log: true
+      when: >
+        (env_mongo_uri | length > 0) or
+        (env_jwt_secret | length > 0) or
+        (env_gemini_key | length > 0)
+
     - name: Start or restart YojnaSetu backend process with PM2
       ansible.builtin.shell: |
         set -e
