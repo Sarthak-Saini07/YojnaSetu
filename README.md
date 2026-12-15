@@ -236,3 +236,17 @@ sudo systemctl restart nagios4 apache2
 cd devops/terraform
 terraform destroy -var="key_name=YOUR_AWS_KEYPAIR_NAME"
 ```
+
+### CI/CD Pipeline (GitHub Actions)
+
+Automated testing, IaC validation, and zero-edit AWS EC2 deployment run via `.github/workflows/`:
+
+1. **Continuous Integration (`.github/workflows/ci.yml`)** — Triggers on PRs and pushes to `main`:
+   - **Backend**: Python `3.11.9` + MongoDB `7.0` service container -> `pytest backend/tests -v`
+   - **Frontend**: Node.js `20` -> `npm ci && npm run build` (verifies `frontend/dist/index.html`)
+   - **DevOps / IaC Validation**: `terraform fmt -check` & `terraform validate -backend=false`, `ansible-playbook --syntax-check` & `ansible-lint`, `puppet parser validate`, and Nagios config validation
+2. **Continuous Deployment (`.github/workflows/deploy.yml`)** — Triggers on `main` after `CI` passes (or manually via `workflow_dispatch`):
+   - Authenticates with AWS using GitHub Secrets and dynamically queries running EC2 public IPs via tags (`Project=YojnaSetu`, `Role=app` / `Role=ops`) so EC2 stop/start IP changes require zero manual edits.
+   - Generates an ephemeral Ansible inventory, runs `devops/ansible/playbook.yml` (code pull, frontend build, PM2 backend restart, Nginx proxy, Puppet manifest, and Nagios target IP injection), and verifies `GET http://<APP_IP>/health` returns HTTP `200`.
+
+**Required GitHub Repository Secrets:** `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `EC2_USER`, `EC2_SSH_KEY`.
