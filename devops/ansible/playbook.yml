@@ -42,17 +42,41 @@
         line: '/swapfile none swap sw 0 0'
         state: present
 
-    - name: Install base packages (git, nodejs, npm, nginx, puppet, python3)
+    - name: Install base packages (git, nginx, puppet, python3)
       ansible.builtin.apt:
         name:
           - git
-          - nodejs
-          - npm
           - nginx
           - puppet
+          - python3
           - python3-pip
           - python3-venv
         state: present
+
+    - name: Check whether npm is already installed
+      ansible.builtin.command: which npm
+      register: npm_check
+      changed_when: false
+      failed_when: false
+
+    - name: Download NodeSource Node.js 20 setup script if npm is missing
+      ansible.builtin.get_url:
+        url: https://deb.nodesource.com/setup_20.x
+        dest: /tmp/nodesource_setup_20.sh
+        mode: '0755'
+      when: npm_check.rc != 0
+
+    - name: Configure NodeSource Node.js 20 repository
+      ansible.builtin.command: /tmp/nodesource_setup_20.sh
+      changed_when: true
+      when: npm_check.rc != 0
+
+    - name: Install Node.js (with bundled npm) from NodeSource
+      ansible.builtin.apt:
+        name: nodejs
+        state: present
+        update_cache: true
+      when: npm_check.rc != 0
 
     - name: Install PM2 process manager globally via npm
       ansible.builtin.command: npm install -g pm2
