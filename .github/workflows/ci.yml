@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend:
+    name: Backend Test Suite (Python / FastAPI)
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python from backend/.python-version
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run Pytest suite
+        env:
+          ENVIRONMENT: testing
+          MONGODB_URI: mongodb://localhost:27017
+          DATABASE_NAME: government_scheme_db
+          JWT_SECRET: ci_test_jwt_secret_key_for_github_actions
+          PYTHONPATH: .:backend
+        run: pytest backend/tests -v
+
+  frontend:
+    name: Frontend Production Build (React / Vite)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install npm dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build Vite production bundle
+        working-directory: frontend
+        run: npm run build
+
+      - name: Verify dist output exists
+        run: test -f frontend/dist/index.html
+
+  devops-validate:
+    name: DevOps & IaC Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform Format Check & Validate
+        working-directory: devops/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+      - name: Set up Python for Ansible tools
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Install Ansible and ansible-lint
+        run: |
+          python -m pip install --upgrade pip
+          pip install ansible-core ansible-lint
+
+      - name: Ansible Syntax Check & Lint
+        run: |
+          ansible-playbook -i devops/ansible/inventory.example.ini --syntax-check devops/ansible/playbook.yml
+          ansible-lint devops/ansible/playbook.yml
+
+      - name: Validate Puppet Manifest Syntax
+        run: |
+          sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y --no-install-recommends puppet
+          puppet parser validate devops/puppet/site.pp
+
+      - name: Validate Nagios Configuration
+        run: |
+          if command -v nagios4 >/dev/null 2>&1; then
+            echo "Running nagios4 config verification..."
+            sudo cp devops/nagios/yojnasetu.cfg /etc/nagios4/conf.d/yojnasetu.cfg
+            sudo nagios4 -v /etc/nagios4/nagios.cfg
+          else
+            echo "nagios4 binary not preinstalled; running structural config validation..."
+            python3 - <<'EOF'
+          from pathlib import Path
+          content = Path("devops/nagios/yojnasetu.cfg").read_text(encoding="utf-8")
+          assert content.count("{") == content.count("}") and content.count("{") >= 5, "Unbalanced Nagios block braces"
+          for token in ["define host", "define service", "YojnaSetu-App-Server", "/health"]:
+              assert token in content, f"Missing expected Nagios directive: {token}"
+          print("Nagios structural validation passed.")
+          EOF
+          fi
